@@ -1,0 +1,40 @@
+{
+  "name": "酷狗音乐",
+  "id": "io.github.kiritoxdone.toneply.kugou",
+  "version": "0.1.0",
+  "build": 1,
+  "entry": "Plugin.tsx",
+  "capabilities": {
+    "network": {
+      "http": [
+        {
+          "host": "mobiles.kugou.com",
+          "methods": [
+            "GET"
+          ],
+          "scheme": "https",
+          "port": 443,
+          "pathPrefix": "/api/v3/"
+        },
+        {
+          "host": "m.kugou.com",
+          "methods": [
+            "GET"
+          ],
+          "scheme": "https",
+          "port": 443,
+          "pathPrefix": "/plist/index"
+        },
+        {
+          "host": "imgessl.kugou.com",
+          "methods": [
+            "GET"
+          ],
+          "scheme": "https",
+          "port": 443,
+          "pathPrefix": "/"
+        }
+      ]
+    }
+  }
+}

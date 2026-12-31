@@ -1,0 +1,175 @@
+import { expect, test } from "nsh/test";
+import { KugouCatalog } from "./catalog";
+import { CatalogClient, CatalogError, chartID } from "./transport";
+import type { CollectionRef } from "./source";
+
+const signal = () => new AbortController().signal;
+const album: CollectionRef = { kind: "album", id: 141, title: "拾光", subtitle: "示例", count: 2 };
+const hash = "AB01".repeat(8);
+const art = "http://imge.kugou.com/stdmusic/{size}/20260101/a.jpg?track=secret";
+const item = {
+  audio_id: 17, album_audio_id: 101, album_id: "141", filename: "林甲 - 光 - 序曲", duration: 188,
+  trans_param: { union_cover: art }, hash, token: "sensitive", url: "https://invalid.example/secret",
+};
+const special = { specialid: 456, specialname: "静夜", nickname: "编辑", songcount: 81, imgurl: art };
+const succeeded = (data: unknown) => ({ status: 1, errcode: 0, data });
+const payload = (info: unknown[]) => succeeded({ info, total: info.length });
+function setup(reply: (url: URL) => unknown) {
+  const calls: URL[] = [];
+  const client = new CatalogClient(() => true, async url => {
+    const address = new URL(url);
+    calls.push(address);
+    return new Response(JSON.stringify(reply(address)), { headers: { "content-type": "text/html" } });
+  });
+  return { catalog: new KugouCatalog(client), calls };
+}
+async function fails(job: Promise<unknown>) {
+  const error = await job.then(() => null, reason => reason);
+  expect(error instanceof CatalogError).toBe(true);
+}
+
+test("rank ids stay separate from playlists even if the source reuses a number", async () => {
+  const { catalog, calls } = setup(url => {
+    if (url.pathname.endsWith("/rank/list")) return payload([{ rankname: "榜单", rankid: 456 }, { rankid: -1 }]);
+    if (url.pathname === "/plist/index") return { plist: { list: { info: [special, special] } } };
+    return payload([item]);
+  });
+  const charts = await catalog.charts(signal());
+  const picks = await catalog.recommendations(20, undefined, signal());
+  expect(charts.length).toBe(1);
+  expect(charts[0].id).toBe(chartID(456));
+  expect(picks.length).toBe(1);
+  expect(picks[0].id).toBe(456);
+  await catalog.songs(charts[0], signal());
+  await catalog.songs(picks[0], signal());
+  expect(calls[2].pathname).toBe("/api/v3/rank/song");
+  expect(calls[2].searchParams.get("rankid")).toBe("456");
+  expect(calls[3].pathname).toBe("/api/v3/special/song");
+  expect(calls[3].searchParams.get("specialid")).toBe("456");
+});
+
+test("album edition IDs, titles with dashes and credits survive projection, tokens and hashes stay out", async () => {
+  const { catalog } = setup(() => payload([
+    item, { ...item, album_audio_id: 102, singername: "乙", songname: "原版" }, item,
+    { ...item, album_audio_id: undefined }, { ...item, album_audio_id: -2 },
+  ]));
+  const values = await catalog.songs(album, signal());
+  expect(values.map(song => song.id)).toEqual(["kugou:101","kugou:102"]);
+  expect(values[0].artist).toBe("林甲");
+  expect(values[0].title).toBe("光 - 序曲");
+  expect(values[0].album).toBe(album.title);
+  expect(values[0].duration).toBe(188);
+  expect(values[0].artwork).toBe("https://imgessl.kugou.com/stdmusic/400/20260101/a.jpg");
+  expect(values[1].artist).toBe("乙");
+  expect(/sensitive|secret|AB01|hash|token|http:/.test(JSON.stringify(values))).toBe(false);
+});
+
+test("request only an album id when resolving a song link and verify the exact release", async () => {
+  const { catalog, calls } = setup(() => payload([
+    { ...item, album_id: "142", album_audio_id: 78 },
+    { ...item, hash: "09".repeat(16), album_audio_id: 100 }, item,
+  ]));
+  const link = await catalog.resolveShare("分享 https://www.kugou.com/song/#hash=" + hash + "&album_id=141。", signal());
+  expect(link).toEqual({ kind: "song", id: 101 });
+  expect(calls.length).toBe(1);
+  expect(calls[0].host).toBe("mobiles.kugou.com");
+  expect(calls[0].searchParams.get("albumid")).toBe("141");
+  expect(calls[0].href.includes(hash)).toBe(false);
+  expect((await catalog.song(101, signal())).title).toBe("光 - 序曲");
+  expect(catalog.url("song",101)).toBe("https://www.kugou.com/song/#hash=" + hash + "&album_id=141");
+  catalog.clear();
+  expect(catalog.url("song",101)).toBe(undefined);
+  await fails(catalog.song(101, signal()));
+});
+
+test("ambiguous song links and foreign collections never select another release", async () => {
+  const { catalog, calls } = setup(() => payload([item, { ...item, album_audio_id: 14 }]));
+  const prefix = "https://www.kugou.com/song/#hash=" + hash + "&album_id=141";
+  await fails(catalog.resolveShare(prefix, signal()));
+  await fails(catalog.resolveShare(prefix + "&album_id=142", signal()));
+  await fails(catalog.songs({ ...album, source: "qqmusic" }, signal()));
+  expect(await catalog.resolveShare("https://invalid.example/?url=" + prefix, signal())).toBe(undefined);
+  expect(calls.length).toBe(1);
+});
+
+test("public playlist, album, artist and chart URLs round-trip without network I/O", async () => {
+  const { catalog, calls } = setup(() => ({}));
+  for (const kind of ["playlist","album","artist"] as const) {
+    const link = catalog.url(kind, 987);
+    expect(await catalog.resolveShare(link!, signal())).toEqual({ kind, id: 987 });
+  }
+  const rank = chartID(8888)!;
+  expect(await catalog.resolveShare(catalog.url("playlist",rank)!, signal())).toEqual({ kind: "playlist", id: rank });
+  expect(calls.length).toBe(0);
+});
+
+test("a nonaligned search offset spans two pages and keeps query data encoded", async () => {
+  const { catalog, calls } = setup(url => {
+    const page = Number(url.searchParams.get("page"));
+    return payload([1,2,3].map(n => ({ ...item, album_audio_id: (page - 1) * 3 + n })));
+  });
+  const found = await catalog.searchSongs(" 国风 & 日出 ", 2, 3, signal());
+  expect(found.map(song => song.id)).toEqual(["kugou:3","kugou:4","kugou:5"]);
+  expect(calls.map(url => url.searchParams.get("page"))).toEqual(["1","2"]);
+  expect(calls[0].searchParams.get("keyword")).toBe("国风 & 日出");
+  expect((await catalog.searchSongs("", 0, 3, signal())).length).toBe(0);
+  expect(calls.length).toBe(2);
+});
+
+test("unpaged singer suggestions and album and playlist rows use distinct shapes", async () => {
+  const { catalog } = setup(url => {
+    if (url.pathname.endsWith("/singer")) return succeeded([{ singername: "甲", singerid: 42 }, { singername: "乙", singerid: 43 }]);
+    if (url.pathname.endsWith("/album")) return payload([{ albumname: "春声", albumid: "88", singername: "丙" }]);
+    return payload([special]);
+  });
+  expect((await catalog.searchCollections("云","artist",1,1,signal()))[0].id).toBe(43);
+  expect((await catalog.searchCollections("云","album",0,30,signal()))[0].subtitle).toBe("丙");
+  expect((await catalog.searchCollections("云","playlist",0,30,signal()))[0].count).toBe(81);
+});
+
+test("an optional header enriches shared playlists without replacing real rows on failure", async () => {
+  let header: CollectionRef | undefined;
+  const list: CollectionRef = { kind: "playlist", id: 456, title: "", subtitle: "", count: 0 };
+  for (const response of [succeeded(special), { status: 0, error: "sensitive" }]) {
+    const { catalog } = setup(url => url.pathname.endsWith("/info") ? response : succeeded({ info: [item], total: 81 }));
+    const songs = await catalog.songs(list, signal(), value => { header = value; });
+    expect(songs.length).toBe(1);
+    expect(header?.count).toBe(81);
+    expect(header?.title).toBe(response.status === 1 ? special.specialname : "");
+  }
+  const { catalog } = setup(url => url.pathname.endsWith("/info") ? succeeded({ ...special, specialid: 999 }) : payload([item]));
+  await fails(catalog.songs(list, signal(), () => {}));
+});
+
+test("drop foreign or malformed artwork and avoid durable media credentials", async () => {
+  for (const image of ["https://evil.invalid/a.jpg", "http://imge.kugou.com/stdmusic/../a.jpg",
+    "https://imge.kugou.com:8443/soft/collection/a.jpg", "https://imgessl.kugou.com/stdmusic/a.mp3"]) {
+    const { catalog } = setup(() => payload([{ ...item, trans_param: { union_cover: image } }]));
+    const found = await catalog.searchSongs("曲",0,5,signal());
+    expect(found[0].artwork).toBe(undefined);
+  }
+});
+
+test("recent share metadata is bounded and eviction never redirects to a newer song", async () => {
+  let number = 0;
+  const { catalog } = setup(() => payload(Array.from({ length: 100 }, () => ({ ...item, album_audio_id: ++number }))));
+  for (let i = 0; i < 6; i++) await catalog.searchSongs("曲",i*100,100,signal());
+  expect(catalog.url("song", 1)).toBe(undefined);
+  expect(catalog.url("song", 600)?.startsWith("https://www.kugou.com/song/")).toBe(true);
+});
+
+test("duplicate rows keep the first visible edition and cannot replace its official link", async () => {
+  const { catalog } = setup(() => payload([item, { ...item, hash: "01".repeat(16), album_id: 218, songname: "别的版本" }]));
+  const found = await catalog.searchSongs("光", 0, 10, signal());
+  expect(found.length).toBe(1);
+  expect(catalog.url("song",101)).toBe("https://www.kugou.com/song/#hash=" + hash + "&album_id=141");
+  found[0].albumID = 999;
+  expect((await catalog.song(101, signal())).albumID).toBe(141);
+});
+
+test("a switch in a details callback clears all metadata and rejects stale results", async () => {
+  const client = new CatalogClient(() => true, async () => new Response(JSON.stringify(payload([item]))));
+  const catalog = new KugouCatalog(client);
+  await fails(catalog.songs(album, signal(), () => { client.cancelAll(); catalog.clear(); }));
+  expect(catalog.url("song",101)).toBe(undefined);
+});
