@@ -1,3 +1,4 @@
+import { matchTrack } from "./matching";
 import type { SourceHost } from "./source";
 import { KugouCatalog, shareHosts } from "./catalog";
 import { CatalogClient, CatalogError } from "./transport";
@@ -21,6 +22,9 @@ export default function activate(api: SourceHost) {
       "page.charts": "Kugou charts", "page.guofeng": "Chinese-style playlists", "page.soundtracks": "Soundtracks",
       "酷狗榜单": "Kugou charts", "国风歌单": "Chinese-style playlists", "影视原声": "Soundtracks",
     } },
+    async findCover(query, signal) {
+      return (await matchTrack(query, signal, catalog.searchSongs.bind(catalog)))?.artwork;
+    },
     actions: {
       async home({ page }, signal) {
         const section = pages.find(item => item.id === page);
