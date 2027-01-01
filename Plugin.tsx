@@ -1,3 +1,4 @@
+import { qualities, Recordings } from "./recording";
 import { accountSettings } from "./Settings";
 import { Service } from "./service";
 import { matchTrack } from "./matching";
@@ -20,6 +21,7 @@ export default function activate(api: SourceHost) {
   const client = new CatalogClient(() => api.online(key));
   const catalog = new KugouCatalog(client);
   const service = new Service(api);
+  const recordings = new Recordings(service, catalog);
   const unregister = api.register({
     account: {
       status: () => service.status(), connected: () => service.connected(),
@@ -27,7 +29,7 @@ export default function activate(api: SourceHost) {
     },
     settings: kit => accountSettings(service, kit),
     runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories,
-    description: "浏览新碟、歌手、分类歌单和有声书，搜索播客与分集，按地区与风格查看榜单，查找歌曲封面。听歌请在酷狗音乐中打开。",
+    description: "浏览新碟、歌手、分类歌单和有声书，搜索播客与分集，按地区与风格查看榜单，在播放器中选择音质、查看逐字歌词和译文。",
     locales: { en: {
       name: "Kugou Music", home: "Kugou picks", "推荐歌单": "Featured playlists",
       "page.audiobooks": "Audiobooks", "有声书": "Audiobooks",
@@ -43,6 +45,13 @@ export default function activate(api: SourceHost) {
       { host: "imgessl.kugou.com", pathPrefix: "/soft/collection/", methods: ["GET"] },
       { host: "imgessl.kugou.com", pathPrefix: "/mcommon/", methods: ["GET"] },
     ] },
+    qualities,
+    resolve: (track, signal, quality) => recordings.resolve(track, signal, quality),
+    lyrics: (track, signal) => recordings.lyrics(track, signal),
+    async findLyrics(query, signal) {
+      const match = await matchTrack(query, signal, catalog.searchSongs.bind(catalog));
+      if (match) return recordings.lyrics(match, signal);
+    },
     async findCover(query, signal) {
       const track = await matchTrack(query, signal, catalog.searchSongs.bind(catalog));
       if (track) return catalog.coverFor(track, signal);

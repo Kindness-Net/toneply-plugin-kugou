@@ -17,8 +17,10 @@ test("activation is lazy, offline access is blocked, cleanup fully detaches the 
     const provider = registered!;
     expect(provider.key).toBe("kugou");
     expect(provider.runtime).toBe("sources");
-    expect(provider.resolve).toBeUndefined();
-    expect(provider.lyrics).toBeUndefined();
+    expect(typeof provider.resolve).toBe("function");
+    expect(provider.qualities?.map(q => q.id)).toEqual(["standard", "high", "lossless"]);
+    expect(typeof provider.lyrics).toBe("function");
+    expect(typeof provider.findLyrics).toBe("function");
     expect(provider.account?.status()).toBe("disconnected");
     expect(provider.account?.connected()).toBe(false);
     expect(typeof provider.settings).toBe("function");

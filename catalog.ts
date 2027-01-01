@@ -13,7 +13,7 @@ const lists = { playlist: "special", artist: "singer", album: "album" } as const
 
 export const shareHosts = ["www.kugou.com", "m.kugou.com", "kugou.com"] as const;
 
-function cover(value: unknown): string | undefined {
+export function cover(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 1024) return;
   const match = /^https?:\/\/(?:imge|imgessl)\.kugou\.com(\/(?:stdmusic|soft\/collection|mcommon)\/[A-Za-z0-9_{}./-]+\.(?:jpg|jpeg|png|webp))(?:\?[^#]*)?$/i.exec(value);
   if (!match || match[1].includes("..")) return;
@@ -303,6 +303,38 @@ export class KugouCatalog implements SourceCatalog {
     }, current);
     current();
     return result;
+  }
+
+  async recording(number: number, signal: AbortSignal, album?: number) {
+    this.client.assertOnline(signal);
+    if (!id(number) || (album !== undefined && !id(album))) throw new CatalogError("missing");
+    const recent = this.recent.get(number), link = this.links.get(number);
+    if (recent?.code && (!album || recent.track.albumID === album)) {
+      return [recent.code, number, recent.track.albumID ?? 0].join("_");
+    }
+    if (link && (!album || link.album === album)) return [link.code, number, link.album].join("_");
+    if (!album) return;
+    // A saved public ID identifies the album edition. Never search by title
+    // or use a different edition when the in-memory hash cache has expired.
+    const epoch = this.client.epoch;
+    for (let offset = 0; offset < maximum; offset += pageSize) {
+      const page = row(await this.data("album/song", {
+        albumid: album, page: 1 + offset / pageSize, pagesize: pageSize,
+      }, signal));
+      this.client.assertOnline(signal, epoch);
+      if (page.albumid != null && id(page.albumid) !== album) return;
+      const entries = rows(page.info, pageSize);
+      const matches = entries.filter(item => id(item.album_audio_id) === number && id(item.album_id) === album);
+      if (matches.length > 1) return;
+      const code = songCode(matches[0]?.hash);
+      if (code) {
+        this.links.set(number, { code, album });
+        if (this.links.size > maximum) this.links.delete(this.links.keys().next().value!);
+        return [code, number, album].join("_");
+      }
+      if (entries.length < pageSize || offset + entries.length >= (id(page.total) ?? maximum)) break;
+    }
+    return;
   }
 
   async song(number: number, signal: AbortSignal) {
