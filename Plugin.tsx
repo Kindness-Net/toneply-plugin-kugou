@@ -1,6 +1,6 @@
 import { matchTrack } from "./matching";
 import type { SourceHost } from "./source";
-import { artwork, categories, KugouCatalog, shareHosts } from "./catalog";
+import { categories, KugouCatalog, shareHosts } from "./catalog";
 import { CatalogClient, CatalogError } from "./transport";
 
 const pages = [
@@ -17,7 +17,7 @@ export default function activate(api: SourceHost) {
   const client = new CatalogClient(() => api.online(key));
   const catalog = new KugouCatalog(client);
   const unregister = api.register({
-    runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories, artwork,
+    runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories,
     description: "浏览新碟、歌手和分类歌单，按地区与风格查看榜单，查找歌曲封面。听歌请在酷狗音乐中打开。",
     locales: { en: {
       name: "Kugou Music", home: "Kugou picks", "推荐歌单": "Featured playlists",
@@ -27,6 +27,12 @@ export default function activate(api: SourceHost) {
       "page.charts": "Kugou charts", "page.guofeng": "Chinese-style playlists", "page.soundtracks": "Soundtracks",
       "酷狗榜单": "Kugou charts", "国风歌单": "Chinese-style playlists", "影视原声": "Soundtracks",
     } },
+    // The host checks a matched cover against these exact image origins.
+    permissions: { network: [
+      { host: "imgessl.kugou.com", pathPrefix: "/stdmusic/", methods: ["GET"] },
+      { host: "imgessl.kugou.com", pathPrefix: "/soft/collection/", methods: ["GET"] },
+      { host: "imgessl.kugou.com", pathPrefix: "/mcommon/", methods: ["GET"] },
+    ] },
     async findCover(query, signal) {
       const track = await matchTrack(query, signal, catalog.searchSongs.bind(catalog));
       if (track) return catalog.coverFor(track, signal);

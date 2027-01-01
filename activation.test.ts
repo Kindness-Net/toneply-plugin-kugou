@@ -132,6 +132,9 @@ test("each localized navigation entry reads a single public catalog feed and lab
     online: key => key === "kugou", settingsOpen: () => false, changed() {},
   });
   try {
+    expect(provider.permissions?.network?.map(rule => [rule.host, rule.pathPrefix, ...rule.methods]))
+      .toEqual([["imgessl.kugou.com","/stdmusic/","GET"],["imgessl.kugou.com","/soft/collection/","GET"],["imgessl.kugou.com","/mcommon/","GET"]]);
+    expect(typeof provider.findCover).toBe("function");
     expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
     expect(Object.keys(provider.actions!)).toEqual(["home"]);
     expect(provider.locales?.en.home).toBeDefined();

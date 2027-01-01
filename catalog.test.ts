@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { matchingLabels, suggestionText } from "./suggestions";
-import { artwork, categories, KugouCatalog } from "./catalog";
+import { categories, KugouCatalog } from "./catalog";
 import { CatalogClient, CatalogError, chartID } from "./transport";
 import type { CollectionRef } from "./source";
 
@@ -319,7 +319,5 @@ test("cover lookup requests only the exact album and rejects mismatched or unsaf
   expect(url).toBe("https://imgessl.kugou.com/stdmusic/400/20260101/a.jpg");
   expect(calls.length).toBe(2);
   expect(calls[1].searchParams.get("albumid")).toBe("141");
-  expect(artwork(url!, 103)?.includes("/150/")).toBe(true);
-  expect(artwork(url!, 500)?.includes("/800/")).toBe(true);
-  expect(artwork("https://invalid.example/private", 400)).toBe("");
+  expect(await catalog.coverFor({ ...track, artwork: "https://invalid.example/private" }, signal())).toBeUndefined();
 });

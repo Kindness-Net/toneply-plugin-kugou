@@ -21,13 +21,6 @@ function cover(value: unknown): string | undefined {
   if (!/[{}]/.test(path)) return "https://imgessl.kugou.com" + path;
 }
 
-export function artwork(src: string, pixels: number) {
-  const clean = cover(src);
-  if (!clean || !Number.isFinite(pixels)) return "";
-  const size = pixels <= 150 ? 150 : pixels <= 400 ? 400 : 800;
-  return clean.replace(/^(https:\/\/imgessl\.kugou\.com\/(?:stdmusic|soft\/collection)\/)400\//, (_, prefix) => prefix + size + "/");
-}
-
 function collection(item: Row, kind: CollectionKind): CollectionRef | undefined {
   const number = id(item[lists[kind] + "id"]);
   const title = text(item[lists[kind] + "name"]);
