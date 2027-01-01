@@ -29,7 +29,7 @@ type Input = {
   body?: Row;
   mode?: "login" | "get" | "post" | "comment";
 };
-function signature(fields: Query, payload: string, login: boolean) {
+export function signature(fields: Query, payload: string, login: boolean) {
   const mark = login ? markers.web : markers.api;
   const hash = createHash("md5").update(mark);
   for (const name of Object.keys(fields).sort()) hash.update(name + "=" + fields[name]);
@@ -42,7 +42,7 @@ export function checked(json: unknown, member: boolean) {
   if (member && [20017, 20018, 34175].includes(code)) fail("expired");
   if (code === 429) fail("limit");
   if (Number(envelope.status) === 0 || (code !== 0 && code !== 200)) fail("denied");
-  if (!Object.keys(envelope).length) fail("format");
+  if (Number(envelope.status) !== 1 && code !== 200 && envelope.data == null && envelope.error_code !== 0) fail("format");
   if (Array.isArray(envelope.data)) return { list: envelope.data } as Row;
   return row(envelope.data ?? envelope);
 }

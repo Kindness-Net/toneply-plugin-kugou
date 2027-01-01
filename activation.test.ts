@@ -141,7 +141,11 @@ test("each localized navigation entry reads a single public catalog feed and lab
       .toEqual([["imgessl.kugou.com","/stdmusic/","GET"],["imgessl.kugou.com","/soft/collection/","GET"],["imgessl.kugou.com","/mcommon/","GET"]]);
     expect(typeof provider.findCover).toBe("function");
     expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
-    expect(Object.keys(provider.actions!).sort()).toEqual(["home", "profile", "show", "shows", "signOut"]);
+    expect(Object.keys(provider.actions!).sort()).toEqual([
+      ...["home", "profile", "show", "shows", "signOut"], "playlists", "playlist", "liked", "like",
+      "createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist",
+      "recent", "played", "movePlaylistTrack", "savePlaylist", "followArtist",
+    ].sort());
     expect(provider.locales?.en.home).toBeDefined();
     const home = provider.actions!.home!;
     const signal = new AbortController().signal;

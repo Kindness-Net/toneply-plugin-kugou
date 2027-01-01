@@ -12,7 +12,8 @@
         { "host": "imgessl.kugou.com", "methods": ["GET"], "scheme": "https", "port": 443, "pathPrefix": "/" },
         { "host": "login-user.kugou.com", "methods": ["GET"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/v2/qrcode", "/v2/get_userinfo_qrcode"] },
         { "host": "lyrics.kugou.com", "methods": ["GET"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/search", "/download"] },
-        { "host": "gateway.kugou.com", "methods": ["GET"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/v5/url", "/pubsongs/v2/get_other_list_file_nofilt"] }
+        { "host": "gateway.kugou.com", "methods": ["GET"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/v5/url", "/pubsongs/v2/get_other_list_file_nofilt"] },
+        { "host": "gateway.kugou.com", "methods": ["POST"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/everyday_song_recommend", "/v2/personal_recommend", "/v7/get_all_list", "/v4/get_list_all_file_v3", "/v1/modify_song_sort", "/v3/get_list_info", "/cloudlist.service/v6/add_song", "/cloudlist.service/v5/add_list", "/v4/delete_songs", "/v2/delete_list", "/v1/modify_list", "/playhistory/v1/get_songs", "/playhistory/v1/upload_songs", "/followservice/v3/follow_singer", "/followservice/v3/unfollow_singer", "/mcomment/v1/cmtlist", "/index.php"] }
       ]
     }
   }

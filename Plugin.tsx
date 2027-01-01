@@ -1,3 +1,4 @@
+import { CloudLibrary, memberActions } from "./library";
 import { qualities, Recordings } from "./recording";
 import { accountSettings } from "./Settings";
 import { Service } from "./service";
@@ -22,7 +23,9 @@ export default function activate(api: SourceHost) {
   const catalog = new KugouCatalog(client);
   const service = new Service(api);
   const recordings = new Recordings(service, catalog);
+  const library = new CloudLibrary(service, recordings);
   const unregister = api.register({
+    requiresAccount: memberActions,
     account: {
       status: () => service.status(), connected: () => service.connected(),
       disconnect: () => service.disconnect(), cancelScan: () => service.cancelScan(),
@@ -57,6 +60,7 @@ export default function activate(api: SourceHost) {
       if (track) return catalog.coverFor(track, signal);
     },
     actions: {
+      ...library.actions,
       async profile() { return service.profile(); },
       async signOut() { service.disconnect(); },
       shows: ({ query, offset }, signal) => catalog.shows(query, offset, signal),
