@@ -7,33 +7,10 @@
   "capabilities": {
     "network": {
       "http": [
-        {
-          "host": "mobiles.kugou.com",
-          "methods": [
-            "GET"
-          ],
-          "scheme": "https",
-          "port": 443,
-          "pathPrefix": "/api/v3/"
-        },
-        {
-          "host": "m.kugou.com",
-          "methods": [
-            "GET"
-          ],
-          "scheme": "https",
-          "port": 443,
-          "pathPrefix": "/plist/index"
-        },
-        {
-          "host": "imgessl.kugou.com",
-          "methods": [
-            "GET"
-          ],
-          "scheme": "https",
-          "port": 443,
-          "pathPrefix": "/"
-        }
+        { "host": "mobiles.kugou.com", "methods": ["GET"], "scheme": "https", "port": 443, "pathPrefix": "/api/v3/" },
+        { "host": "m.kugou.com", "methods": ["GET"], "scheme": "https", "port": 443, "pathPrefix": "/plist/index" },
+        { "host": "imgessl.kugou.com", "methods": ["GET"], "scheme": "https", "port": 443, "pathPrefix": "/" },
+        { "host": "login-user.kugou.com", "methods": ["GET"], "schemes": ["https"], "port": 443, "pathPrefixes": ["/v2/qrcode", "/v2/get_userinfo_qrcode"] }
       ]
     }
   }

@@ -1,3 +1,5 @@
+import { accountSettings } from "./Settings";
+import { Service } from "./service";
 import { matchTrack } from "./matching";
 import type { SourceHost } from "./source";
 import { categories, KugouCatalog, shareHosts } from "./catalog";
@@ -17,7 +19,13 @@ export default function activate(api: SourceHost) {
   const key = "kugou";
   const client = new CatalogClient(() => api.online(key));
   const catalog = new KugouCatalog(client);
+  const service = new Service(api);
   const unregister = api.register({
+    account: {
+      status: () => service.status(), connected: () => service.connected(),
+      disconnect: () => service.disconnect(), cancelScan: () => service.cancelScan(),
+    },
+    settings: kit => accountSettings(service, kit),
     runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories,
     description: "浏览新碟、歌手、分类歌单和有声书，搜索播客与分集，按地区与风格查看榜单，查找歌曲封面。听歌请在酷狗音乐中打开。",
     locales: { en: {
@@ -40,6 +48,8 @@ export default function activate(api: SourceHost) {
       if (track) return catalog.coverFor(track, signal);
     },
     actions: {
+      async profile() { return service.profile(); },
+      async signOut() { service.disconnect(); },
       shows: ({ query, offset }, signal) => catalog.shows(query, offset, signal),
       show: ({ id, offset }, signal) => catalog.show(id, offset, signal),
       async home({ page }, signal) {
@@ -55,13 +65,14 @@ export default function activate(api: SourceHost) {
         return { title: section?.title ?? "酷狗精选", sections: [{ title: section?.title ?? "推荐歌单", lists }] };
       },
     },
-    deactivate() { client.cancelAll(); catalog.clear(); },
+    deactivate() { service.deactivate(); client.cancelAll(); catalog.clear(); },
     url: (kind, id) => catalog.url(kind, id),
   });
   let disposed = false;
   return () => {
     if (disposed) return;
     disposed = true;
+    service.dispose();
     client.dispose();
     catalog.clear();
     unregister();

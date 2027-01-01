@@ -19,7 +19,10 @@ test("activation is lazy, offline access is blocked, cleanup fully detaches the 
     expect(provider.runtime).toBe("sources");
     expect(provider.resolve).toBeUndefined();
     expect(provider.lyrics).toBeUndefined();
-    expect(provider.account).toBeUndefined();
+    expect(provider.account?.status()).toBe("disconnected");
+    expect(provider.account?.connected()).toBe(false);
+    expect(typeof provider.settings).toBe("function");
+    expect(await provider.actions?.profile?.({}, new AbortController().signal)).toBeNull();
     expect(provider.url?.("album", 42)).toBeDefined();
     expect(typeof provider.catalog?.suggest).toBe("function");
     expect(requests).toBe(0);
@@ -136,7 +139,7 @@ test("each localized navigation entry reads a single public catalog feed and lab
       .toEqual([["imgessl.kugou.com","/stdmusic/","GET"],["imgessl.kugou.com","/soft/collection/","GET"],["imgessl.kugou.com","/mcommon/","GET"]]);
     expect(typeof provider.findCover).toBe("function");
     expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
-    expect(Object.keys(provider.actions!).sort()).toEqual(["home", "show", "shows"]);
+    expect(Object.keys(provider.actions!).sort()).toEqual(["home", "profile", "show", "shows", "signOut"]);
     expect(provider.locales?.en.home).toBeDefined();
     const home = provider.actions!.home!;
     const signal = new AbortController().signal;
