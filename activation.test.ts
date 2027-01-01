@@ -142,6 +142,7 @@ test("each localized navigation entry reads a single public catalog feed and lab
     expect(typeof provider.findCover).toBe("function");
     expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
     expect(Object.keys(provider.actions!).sort()).toEqual([
+      "comments", "postComment",
       ...["home", "profile", "show", "shows", "signOut"], "playlists", "playlist", "liked", "like",
       "createPlaylist", "renamePlaylist", "deletePlaylist", "addToPlaylist", "removeFromPlaylist",
       "recent", "played", "movePlaylistTrack", "savePlaylist", "followArtist",

@@ -1,3 +1,4 @@
+import { discussion } from "./comments";
 import { CloudLibrary, memberActions } from "./library";
 import { qualities, Recordings } from "./recording";
 import { accountSettings } from "./Settings";
@@ -25,7 +26,7 @@ export default function activate(api: SourceHost) {
   const recordings = new Recordings(service, catalog);
   const library = new CloudLibrary(service, recordings);
   const unregister = api.register({
-    requiresAccount: memberActions,
+    requiresAccount: [...memberActions, "postComment"],
     account: {
       status: () => service.status(), connected: () => service.connected(),
       disconnect: () => service.disconnect(), cancelScan: () => service.cancelScan(),
@@ -61,6 +62,7 @@ export default function activate(api: SourceHost) {
     },
     actions: {
       ...library.actions,
+      ...discussion(service, recordings),
       async profile() { return service.profile(); },
       async signOut() { service.disconnect(); },
       shows: ({ query, offset }, signal) => catalog.shows(query, offset, signal),
