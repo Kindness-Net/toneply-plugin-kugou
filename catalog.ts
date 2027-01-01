@@ -1,5 +1,6 @@
 import type { CollectionKind, CollectionRef, Link, SourceCatalog, SourcePageRows, Track } from "./source";
 import { matchingLabels, suggestionText } from "./suggestions";
+import { collectSongs, maximum, pageSize } from "./collection";
 import {
   CatalogClient, CatalogError, chartID, chartNumber, describe, distinct, id,
   limitOf, offsetOf, row, rows, shareURL, text, type Query, type Row,
@@ -8,7 +9,7 @@ import {
 const v3 = "https://mobiles.kugou.com/api/v3/";
 const web = "https://www.kugou.com";
 const lists = { playlist: "special", artist: "singer", album: "album" } as const;
-const maxSongs = 100;
+
 export const shareHosts = ["www.kugou.com", "m.kugou.com", "kugou.com"] as const;
 
 function cover(value: unknown): string | undefined {
@@ -70,7 +71,8 @@ export class KugouCatalog implements SourceCatalog {
   private readonly recent = new Map<number, Item>();
 
   constructor(client: CatalogClient) { this.client = client; }
-  clear() { this.recent.clear(); }
+  private readonly links = new Map<number, { album: number; code: string }>();
+  clear() { this.recent.clear(); this.links.clear(); }
 
   private async data(path: string, query: Query, signal: AbortSignal) {
     const body = await this.client.get(v3 + path, { format: "json", ...query }, signal);
@@ -186,9 +188,15 @@ export class KugouCatalog implements SourceCatalog {
     if (!number || (list.source !== undefined && list.source !== "kugou")) throw new CatalogError("missing");
     const kind = rank ? "rank" : lists[list.kind];
     const selector = { [kind + "id"]: number };
-    const data = row(await this.data(kind + "/song", { ...selector, page: 1, pagesize: maxSongs }, signal));
-    this.client.assertOnline(signal, epoch);
-    const entries = rows(data.info, 200).slice(0, maxSongs);
+    const current = () => this.client.assertOnline(signal, epoch);
+    const get = async (page: number) => {
+      const raw = row(await this.data(kind + "/song", { ...selector, page, pagesize: pageSize }, signal));
+      current();
+      const received = raw[kind + "id"];
+      if (received != null && id(received) !== number) throw new CatalogError("missing");
+      return { entries: rows(raw.info, 200).slice(0, pageSize), total: id(raw.total) };
+    };
+    const first = await get(1);
     let header = list;
     if (!rank && (details || !list.title)) {
       // A private or unavailable header must not invalidate visible tracks.
@@ -202,9 +210,23 @@ export class KugouCatalog implements SourceCatalog {
       header = all.find(item => item.id === list.id) ?? list;
     }
     this.client.assertOnline(signal, epoch);
-    const result = this.remember(entries, header);
-    details?.({ ...header, source: "kugou", count: id(data.total) ?? (header.count || result.length) });
-    this.client.assertOnline(signal, epoch);
+    details?.({ ...header, source: "kugou", count: first.total ?? (header.count || first.entries.length) });
+    const result = await collectSongs(async (offset, seen) => {
+      const { entries, total } = offset ? await get(1 + offset / pageSize) : first;
+      current();
+      const tracks = this.remember(entries.filter(item => !seen.has("kugou:" + id(item.album_audio_id))), header);
+      for (const song of tracks) {
+        const number = Number(song.id.slice(6));
+        const code = this.recent.get(number)?.code;
+        if (code && song.albumID) {
+          this.links.delete(number);
+          this.links.set(number, { album: song.albumID, code });
+        }
+      }
+      while (this.links.size > maximum) this.links.delete(this.links.keys().next().value!);
+      return { total: total ?? header.count, raw: entries.length, tracks };
+    }, current);
+    current();
     return result;
   }
 
@@ -239,11 +261,29 @@ export class KugouCatalog implements SourceCatalog {
       // Match the exact edition via public album metadata. Neither the
       // submitted URL nor its fragment is requested from the network.
       const epoch = this.client.epoch;
-      const data = row(await this.data("album/song", { albumid: album, page: 1, pagesize: maxSongs }, signal));
-      this.client.assertOnline(signal, epoch);
-      const matches = rows(data.info, 200).filter(item => id(item.album_id) === album && songCode(item.hash) === code);
-      if (matches.length !== 1 || !this.remember(matches).length) throw new CatalogError("missing");
-      return { kind: "song", id: id(matches[0].album_audio_id)! };
+      let match: Row | undefined;
+      let total = 0;
+      const pages = new Set<string>();
+      for (let start = 0; start < maximum; start += pageSize) {
+        const data = row(await this.data("album/song", { albumid: album, page: 1 + start / pageSize, pagesize: pageSize }, signal));
+        this.client.assertOnline(signal, epoch);
+        if (data.albumid != null && id(data.albumid) !== album) throw new CatalogError("missing");
+        if (!start) total = id(data.total) ?? 0;
+        if (total > maximum) throw new CatalogError("size");
+        const entries = rows(data.info, 200);
+        const signature = entries.map(item => id(item.album_audio_id) ?? 0).join(",");
+        if (pages.has(signature)) throw new CatalogError("missing");
+        pages.add(signature);
+        for (const item of entries) {
+          if (id(item.album_id) !== album || songCode(item.hash) !== code) continue;
+          if (match && id(match.album_audio_id) !== id(item.album_audio_id)) throw new CatalogError("missing");
+          match = item;
+        }
+        if (start + entries.length >= total) break;
+        if (entries.length !== pageSize) throw new CatalogError("missing");
+      }
+      if (!match || !this.remember([match]).length) throw new CatalogError("missing");
+      return { kind: "song", id: id(match.album_audio_id)! };
     }
     throw new CatalogError("link");
   }
@@ -254,7 +294,9 @@ export class KugouCatalog implements SourceCatalog {
     if (!id(number)) return;
     if (kind === "song") {
       const item = this.recent.get(number);
-      if (item?.code && item.track.albumID) return web + "/song/#hash=" + item.code + "&album_id=" + item.track.albumID;
+      const link = this.links.get(number);
+      const code = item?.code ?? link?.code, album = item?.code ? item.track.albumID : link?.album;
+      if (code && album) return web + "/song/#hash=" + code + "&album_id=" + album;
       return;
     }
     const path = { playlist: "special/single", artist: "singer/home", album: "album/single" }[kind];

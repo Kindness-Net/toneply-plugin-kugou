@@ -252,3 +252,46 @@ test("completions deduplicate width and case variants, bound output and reject n
     expect(suggestionText(value)).toBe("");
   }
 });
+
+test("large albums keep early share links and use the raw cursor through hidden tracks", async () => {
+  const { catalog, calls } = setup(url => {
+    const page = Number(url.searchParams.get("page"));
+    const info = Array.from({ length: page === 7 ? 3 : 100 }, (_, i) => ({
+      ...item, album_audio_id: 1 + (page - 1) * 100 + i,
+    }));
+    if (page === 2) info[0].album_audio_id = 100;
+    if (page === 3) info[0].album_audio_id = 0;
+    return succeeded({ info, total: 603, albumid: 141 });
+  });
+  const rows = await catalog.songs(album, signal());
+  expect(rows.length).toBe(601);
+  expect(rows[600].id).toBe("kugou:603");
+  expect(calls.map(url => url.searchParams.get("page"))).toEqual(["1","2","3","4","5","6","7"]);
+  expect(catalog.url("song", 1)?.includes(hash)).toBe(true);
+  catalog.clear();
+  expect(catalog.url("song", 1)).toBeUndefined();
+});
+
+test("later pages cannot splice in another album or repeat indefinitely", async () => {
+  const info = Array.from({ length: 100 }, (_, i) => ({ ...item, album_audio_id: 1 + i }));
+  const repeated = setup(() => succeeded({ info, total: 800 }));
+  expect((await repeated.catalog.songs(album, signal())).length).toBe(100);
+  expect(repeated.calls.length).toBe(2);
+  const wrong = setup(url => succeeded({ info, total: 200, albumid: url.searchParams.get("page") === "1" ? 141 : 299 }));
+  await fails(wrong.catalog.songs(album, signal()));
+});
+
+test("a song share is unique across the full album including later discs", async () => {
+  const prefix = "https://www.kugou.com/song/#hash=" + hash + "&album_id=141";
+  for (const ambiguous of [true, false]) {
+    const { catalog, calls } = setup(url => {
+      const info = url.searchParams.get("page") === "2" ? [item] : Array.from({ length: 100 }, (_, i) =>
+        ({ ...item, album_audio_id: i + 1, hash: ambiguous && i === 58 ? hash : "07".repeat(16) }));
+      return succeeded({ info, total: 101 });
+    });
+    if (ambiguous) await fails(catalog.resolveShare(prefix, signal()));
+    else expect(await catalog.resolveShare(prefix, signal())).toEqual({ kind: "song", id: 101 });
+    expect(calls.length).toBe(2);
+    expect(calls.some(url => url.href.includes(hash))).toBe(false);
+  }
+});
