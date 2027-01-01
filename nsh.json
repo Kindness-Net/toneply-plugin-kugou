@@ -2,7 +2,7 @@
   "name": "酷狗音乐",
   "id": "io.github.kiritoxdone.toneply.kugou",
   "version": "0.1.0",
-  "build": 2,
+  "build": 3,
   "entry": "Plugin.tsx",
   "capabilities": {
     "network": {
