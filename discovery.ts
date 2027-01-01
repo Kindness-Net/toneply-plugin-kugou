@@ -7,7 +7,7 @@ function tracks(data: Row) {
   const entries = collection(data.song_list ?? data.songs ?? data.info ?? data.list);
   return entries.map(recording);
 }
-export function discovery(job: Connection): Pick<Actions, "daily" | "stations" | "stationNext"> {
+export function discovery(job: Connection): Pick<Required<Actions>, "daily" | "stations" | "stationNext"> {
   return {
     stations: () => [{ id: "normal" }, { id: "small" }],
     async daily() {

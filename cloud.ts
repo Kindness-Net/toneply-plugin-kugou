@@ -246,7 +246,7 @@ class AccountLibrary {
   }
 }
 
-export function cloud(job: Connection): Partial<Actions> {
+export function cloud(job: Connection) {
   const library = new AccountLibrary(job);
   return {
     playlists: () => library.lists(), playlist: p => library.open(p.id),
@@ -255,5 +255,5 @@ export function cloud(job: Connection): Partial<Actions> {
     createPlaylist: p => library.create(p.name), renamePlaylist: p => library.rename(p), deletePlaylist: p => library.delete(p.id),
     addToPlaylist: p => library.change(p, true), removeFromPlaylist: p => library.change(p, false),
     movePlaylistTrack: p => library.reorder(p), savePlaylist: p => library.collect(p), followArtist: p => follow(job, p),
-  };
+  } satisfies Partial<Actions>;
 }

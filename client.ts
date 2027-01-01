@@ -3,9 +3,9 @@ import { thread } from "./thread";
 import { cloud } from "./cloud";
 import { stream, lyrics } from "./media";
 import { login } from "./login";
-import type { Client } from "./connection";
+import type { Connection, Actions } from "./connection";
 
-export const client: Client = job => ({
+export const client = (job: Connection): Required<Actions> => ({
   ...cloud(job),
   ...thread(job),
   ...discovery(job),

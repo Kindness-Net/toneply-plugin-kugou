@@ -18,7 +18,7 @@ async function read(job: Connection, mixsongid: number, p: number, pagesize: num
   return { data, rows };
 }
 
-export function thread(job: Connection): Pick<Actions, "comments" | "postComment"> {
+export function thread(job: Connection): Pick<Required<Actions>, "comments" | "postComment"> {
   return {
     async comments(input) {
       const from = Number(input.offset);
