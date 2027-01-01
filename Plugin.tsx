@@ -1,3 +1,4 @@
+import { daily, radio } from "./radio";
 import { discussion } from "./comments";
 import { CloudLibrary, memberActions } from "./library";
 import { qualities, Recordings } from "./recording";
@@ -17,6 +18,8 @@ const pages = [
   { id: "audiobooks", title: "有声书" },
 ] as const;
 
+const memberPages = [{ id: "daily", title: "每日推荐" }, ...pages] as const;
+
 export default function activate(api: SourceHost) {
   if (api.runtime !== "sources") throw new Error("请使用支持多音源的 Toneply 客户端。");
   const key = "kugou";
@@ -26,15 +29,17 @@ export default function activate(api: SourceHost) {
   const recordings = new Recordings(service, catalog);
   const library = new CloudLibrary(service, recordings);
   const unregister = api.register({
-    requiresAccount: [...memberActions, "postComment"],
+    requiresAccount: [...memberActions, "postComment", "fm", "stationNext"],
     account: {
       status: () => service.status(), connected: () => service.connected(),
       disconnect: () => service.disconnect(), cancelScan: () => service.cancelScan(),
     },
     settings: kit => accountSettings(service, kit),
-    runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories,
+    runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, categories,
+    get pages() { return service.connected() ? memberPages : pages; },
     description: "浏览新碟、歌手、分类歌单和有声书，搜索播客与分集，按地区与风格查看榜单，在播放器中选择音质、查看逐字歌词和译文。",
     locales: { en: {
+      "page.daily": "Daily recommendations", "每日推荐": "Daily recommendations",
       name: "Kugou Music", home: "Kugou picks", "推荐歌单": "Featured playlists",
       "page.audiobooks": "Audiobooks", "有声书": "Audiobooks",
       "page.albums": "New releases", "page.singers": "Featured artists",
@@ -61,6 +66,7 @@ export default function activate(api: SourceHost) {
       if (track) return catalog.coverFor(track, signal);
     },
     actions: {
+      ...radio(service),
       ...library.actions,
       ...discussion(service, recordings),
       async profile() { return service.profile(); },
@@ -68,6 +74,7 @@ export default function activate(api: SourceHost) {
       shows: ({ query, offset }, signal) => catalog.shows(query, offset, signal),
       show: ({ id, offset }, signal) => catalog.show(id, offset, signal),
       async home({ page }, signal) {
+        if (page === "daily") return daily(service, signal);
         const section = pages.find(item => item.id === page);
         if (page !== undefined && !section) throw new CatalogError("missing");
         if (page === "charts") return { title: "酷狗榜单", sections: await catalog.chartHome(signal) };
