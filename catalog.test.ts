@@ -1,6 +1,6 @@
 import { expect, test } from "nsh/test";
 import { matchingLabels, suggestionText } from "./suggestions";
-import { KugouCatalog } from "./catalog";
+import { artwork, categories, KugouCatalog } from "./catalog";
 import { CatalogClient, CatalogError, chartID } from "./transport";
 import type { CollectionRef } from "./source";
 
@@ -294,4 +294,32 @@ test("a song share is unique across the full album including later discs", async
     expect(calls.length).toBe(2);
     expect(calls.some(url => url.href.includes(hash))).toBe(false);
   }
+});
+
+test("genre selections are explicit and chart groups reuse a single feed", async () => {
+  const { catalog, calls } = setup(url => url.pathname.endsWith("/rank/list") ? payload([
+    { rankid: 1, rankname: "新歌榜" }, { rankid: 2, rankname: "欧美榜" },
+    { rankid: 3, rankname: "民谣榜" }, { rankid: 4, rankname: "城市榜" },
+  ]) : payload([special, special]));
+  expect((await catalog.chartHome(signal())).map(section => section.title))
+    .toEqual(["新歌与热门", "地区榜", "风格榜", "酷狗榜单"]);
+  expect(categories.includes("国风")).toBe(true);
+  expect((await catalog.recommendations(4, "国风", signal())).length).toBe(1);
+  expect(calls[1].searchParams.get("keyword")).toBe("国风");
+  await fails(catalog.recommendations(4, "unknown", signal()));
+  expect(calls.length).toBe(2);
+});
+
+test("cover lookup requests only the exact album and rejects mismatched or unsafe images", async () => {
+  const { catalog, calls } = setup(() => succeeded({ albumid: 141, imgurl: art }));
+  const track = { id: "kugou:12", title: "曲", album: "专辑", artist: "甲", duration: 20, albumID: 141 };
+  expect(await catalog.coverFor({ ...track, id: "qqmusic:12" }, signal())).toBeUndefined();
+  expect(await catalog.coverFor({ ...track, albumID: 142 }, signal())).toBeUndefined();
+  const url = await catalog.coverFor(track, signal());
+  expect(url).toBe("https://imgessl.kugou.com/stdmusic/400/20260101/a.jpg");
+  expect(calls.length).toBe(2);
+  expect(calls[1].searchParams.get("albumid")).toBe("141");
+  expect(artwork(url!, 103)?.includes("/150/")).toBe(true);
+  expect(artwork(url!, 500)?.includes("/800/")).toBe(true);
+  expect(artwork("https://invalid.example/private", 400)).toBe("");
 });

@@ -121,7 +121,8 @@ test("each localized navigation entry reads a single public catalog feed and lab
     calls.push(url);
     const pick = { specialid: 91, specialname: "来自目录", internal: "private" };
     if (url.pathname === "/plist/index") return Response.json({ plist: { list: { info: [pick] } } });
-    const item = url.pathname.endsWith("/album") ? { albumid: 92, albumname: "原声专辑" }
+    const item = url.pathname.endsWith("/singer/list") ? { singerid: 94, singername: "歌手甲" }
+      : url.pathname.endsWith("/album") || url.pathname.endsWith("/album/list") ? { albumid: 92, albumname: "原声专辑" }
       : url.pathname.endsWith("/rank/list") ? { rankid: 93, rankname: "人气榜" } : pick;
     return Response.json({ status: 1, errcode: 0, data: { info: [item] } });
   };
@@ -154,9 +155,10 @@ test("each localized navigation entry reads a single public catalog feed and lab
     await expect(home({}, stopped.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(await home({ page: "unknown" }, signal).then(() => true, () => false)).toBe(false);
     expect(calls.map(url => url.pathname)).toEqual([
-      "/plist/index", "/api/v3/rank/list", "/api/v3/search/special", "/api/v3/search/album",
+      "/plist/index", "/api/v3/rank/list", "/api/v3/album/list", "/api/v3/singer/list",
+      "/api/v3/search/special", "/api/v3/search/album",
     ]);
-    expect(calls.map(url => url.searchParams.get("keyword"))).toEqual([null, null, "国风", "影视原声"]);
+    expect(calls.map(url => url.searchParams.get("keyword"))).toEqual([null, null, null, null, "国风", "影视原声"]);
     cleanup();
     const count = calls.length;
     expect(await home({}, signal).then(() => true, () => false)).toBe(false);

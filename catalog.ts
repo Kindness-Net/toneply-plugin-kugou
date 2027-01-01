@@ -8,6 +8,7 @@ import {
 
 const v3 = "https://mobiles.kugou.com/api/v3/";
 const web = "https://www.kugou.com";
+export const categories = ["全部", "华语", "欧美", "日语", "韩语", "粤语", "国风", "流行", "摇滚", "民谣", "电音", "纯音乐", "影视原声", "运动", "学习", "睡前"] as const;
 const lists = { playlist: "special", artist: "singer", album: "album" } as const;
 
 export const shareHosts = ["www.kugou.com", "m.kugou.com", "kugou.com"] as const;
@@ -18,6 +19,13 @@ function cover(value: unknown): string | undefined {
   if (!match || match[1].includes("..")) return;
   const path = match[1].replace("{size}", "400");
   if (!/[{}]/.test(path)) return "https://imgessl.kugou.com" + path;
+}
+
+export function artwork(src: string, pixels: number) {
+  const clean = cover(src);
+  if (!clean || !Number.isFinite(pixels)) return "";
+  const size = pixels <= 150 ? 150 : pixels <= 400 ? 400 : 800;
+  return clean.replace(/^(https:\/\/imgessl\.kugou\.com\/(?:stdmusic|soft\/collection)\/)400\//, (_, prefix) => prefix + size + "/");
 }
 
 function collection(item: Row, kind: CollectionKind): CollectionRef | undefined {
@@ -102,10 +110,46 @@ export class KugouCatalog implements SourceCatalog {
     return distinct(rows(data.info, 250).map(chart));
   }
 
-  async recommendations(limit: number, _category: string | undefined, signal: AbortSignal) {
+  async chartHome(signal: AbortSignal) {
+    const groups = [
+      { title: "新歌与热门", pattern: /新歌|飙升|热歌|TOP500/i },
+      { title: "地区榜", pattern: /内地|港台|粤语|欧美|日本|韩国|华语|日语|韩语/ },
+      { title: "风格榜", pattern: /摇滚|民谣|电音|国潮|国风|纯音乐|说唱|古典|DJ|音乐剧|影视/ },
+      { title: "酷狗榜单", pattern: /.*/ },
+    ];
+    const sections = groups.map(({ title }) => ({ title, lists: [] as CollectionRef[] }));
+    for (const list of await this.charts(signal)) {
+      const index = groups.findIndex(group => group.pattern.test(list.title));
+      if (sections[index].lists.length < 12) sections[index].lists.push(list);
+    }
+    return sections.filter(section => section.lists.length);
+  }
+
+  async featured(kind: "album" | "artist", signal: AbortSignal) {
+    const data = row(kind === "album"
+      ? await this.data("album/list", { type: 1, page: 1, pagesize: 12 }, signal)
+      : await this.data("singer/list", { classid: 1, page: 1, pagesize: 12 }, signal));
+    return distinct(rows(data.info, 100).map(item => collection(item, kind))).slice(0, 12);
+  }
+
+  async coverFor(track: Track, signal: AbortSignal) {
+    this.client.assertOnline(signal);
+    if (!/^kugou:[1-9]\d*$/.test(track.id)) return;
+    if (track.artwork) return cover(track.artwork);
+    const album = id(track.albumID);
+    if (!album) return;
+    const data = row(await this.data("album/info", { albumid: album }, signal));
+    if (id(data.albumid) === album) return cover(data.imgurl);
+  }
+
+  async recommendations(limit: number, category: string | undefined, signal: AbortSignal) {
     this.client.assertOnline(signal);
     const size = limitOf(limit);
     if (!size) return [];
+    if (category && category !== "全部") {
+      if (!categories.some(value => value === category)) throw new CatalogError("missing");
+      return (await this.searchCollections(category, "playlist", 0, size, signal)).rows;
+    }
     const result = await this.client.get("https://m.kugou.com/plist/index", { json: "true", page: 1 }, signal);
     const list = row(row(result.plist).list);
     return distinct(rows(list.info, 200).map(item => collection(item, "playlist"))).slice(0, size);
