@@ -1,4 +1,5 @@
-import type { Catalog, CollectionKind, CollectionRef, Link, Track } from "./source";
+import type { CollectionKind, CollectionRef, Link, SourceCatalog, SourcePageRows, Track } from "./source";
+import { matchingLabels, suggestionText } from "./suggestions";
 import {
   CatalogClient, CatalogError, chartID, chartNumber, describe, distinct, id,
   limitOf, offsetOf, row, rows, shareURL, text, type Query, type Row,
@@ -8,7 +9,7 @@ const v3 = "https://mobiles.kugou.com/api/v3/";
 const web = "https://www.kugou.com";
 const lists = { playlist: "special", artist: "singer", album: "album" } as const;
 const maxSongs = 100;
-const shareHosts = ["www.kugou.com", "m.kugou.com", "kugou.com"];
+export const shareHosts = ["www.kugou.com", "m.kugou.com", "kugou.com"] as const;
 
 function cover(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 1024) return;
@@ -25,14 +26,14 @@ function collection(item: Row, kind: CollectionKind): CollectionRef | undefined 
   const count = id(item.songcount) ?? 0;
   const subtitle = kind === "artist" ? (count ? count + " 首歌曲" : "歌手") :
     kind === "album" ? text(item.singername) || "专辑" : text(item.nickname ?? item.username) || "酷狗音乐";
-  return { kind, id: number, title, count, subtitle, artwork: cover(item.imgurl) };
+  return { source: "kugou", kind, id: number, title, count, subtitle, artwork: cover(item.imgurl) };
 }
 
 function chart(item: Row): CollectionRef | undefined {
   const number = chartID(item.rankid);
   const title = text(item.rankname);
   if (!number || !title) return;
-  return { kind: "playlist", id: number, title, count: 0, subtitle: "酷狗榜单", artwork: cover(item.imgurl) };
+  return { source: "kugou", kind: "playlist", id: number, title, count: 0, subtitle: "酷狗榜单", artwork: cover(item.imgurl) };
 }
 
 function songCode(value: unknown) {
@@ -61,7 +62,7 @@ function track(item: Row, parent?: CollectionRef): Track | undefined {
 }
 
 type Item = { track: Track; code?: string };
-export class KugouCatalog implements Catalog {
+export class KugouCatalog implements SourceCatalog {
   readonly describe = describe;
   private readonly client: CatalogClient;
   // Only recent metadata is needed to turn an explicit user click into a
@@ -108,43 +109,73 @@ export class KugouCatalog implements Catalog {
     return distinct(rows(list.info, 200).map(item => collection(item, "playlist"))).slice(0, size);
   }
 
-  private async search(keyword: string, kind: Link["kind"], offset: number, limit: number, signal: AbortSignal) {
+  private async search(keyword: string, kind: Link["kind"], offset: number, limit: number,
+                       signal: AbortSignal): Promise<SourcePageRows<Row>> {
     this.client.assertOnline(signal);
     const epoch = this.client.epoch;
     const query = text(keyword, 128);
     const start = offsetOf(offset);
     const size = limitOf(limit);
-    if (!query || !size) return [];
+    if (!query || !size) return { rows: [], more: false, nextOffset: start };
     const name = kind === "song" ? "song" : lists[kind];
-    const get = async (page: number) => {
-      const payload = await this.data("search/" + name, { keyword: query, page, pagesize: size }, signal);
+    const get = async (page: number, pagesize: number) => {
+      const payload = await this.data("search/" + name, { keyword: query, page, pagesize }, signal);
       this.client.assertOnline(signal, epoch);
-      // The singer suggestion endpoint returns an unpaged array.
-      return Array.isArray(payload) ? rows(payload, 100).slice(start, start + size) : rows(row(payload).info, 200);
+      if (Array.isArray(payload)) return { all: true, items: rows(payload, 100), total: payload.length };
+      const data = row(payload);
+      return { all: false, items: rows(data.info, 200), total: id(data.total) };
     };
-    if (kind === "artist") return get(1);
-    const page = Math.floor(start / size) + 1;
-    const skip = start % size;
-    let items = await get(page);
-    if (skip && items.length >= size) {
-      this.client.assertOnline(signal, epoch);
-      items = items.concat(await get(page + 1));
+    const page = kind === "artist" ? 1 : Math.floor(start / size) + 1;
+    const result = await get(page, size);
+    // Singer suggestions arrive as one unpaged array. The other searches use
+    // remote page numbers. A service may also cap the requested page length.
+    const span = !result.all && result.items.length && result.items.length < size &&
+      result.total !== undefined && (page - 1) * size + result.items.length < result.total
+      ? result.items.length : size;
+    const target = result.all ? 1 : Math.floor(start / span) + 1;
+    const first = target === page ? result : await get(target, span);
+    const skip = first.all ? start : start % span;
+    const items = first.items.slice(skip, skip + span);
+    const end = start + items.length;
+    let more = first.total !== undefined ? end < first.total : first.items.length >= span;
+    if (skip && !first.all && items.length && items.length < span && more) {
+      // If only the second half of a nonaligned request fails, keep the first
+      // half and resume at its raw end. Cancellation must still reject it.
+      try {
+        const second = await get(target + 1, span);
+        items.push(...second.items.slice(0, span - items.length));
+        more = second.total !== undefined ? start + items.length < second.total : items.length === span;
+      } catch {
+        this.client.assertOnline(signal, epoch);
+      }
     }
-    return items.slice(skip, skip + size);
+    const nextOffset = start + items.length;
+    return { rows: items, nextOffset, more: !!items.length && more && nextOffset <= 100_000 };
   }
 
   async searchSongs(keyword: string, offset: number, limit: number, signal: AbortSignal) {
     const epoch = this.client.epoch;
-    const items = await this.search(keyword, "song", offset, limit, signal);
+    const { rows, ...cursor } = await this.search(keyword, "song", offset, limit, signal);
     this.client.assertOnline(signal, epoch);
-    return this.remember(items);
+    return { rows: this.remember(rows), ...cursor };
+  }
+
+  async suggest(keyword: string, signal: AbortSignal) {
+    const epoch = this.client.epoch, query = suggestionText(keyword);
+    const { rows: items } = await this.search(query, "song", 0, 8, signal);
+    this.client.assertOnline(signal, epoch);
+    // Project the same edition as a full search, without evicting share links.
+    return matchingLabels(query, items.flatMap(item => {
+      const value = track(item);
+      return value ? [[value.title, value.artist === "未知歌手" ? "" : value.artist, value.album]] : [];
+    }));
   }
 
   async searchCollections(keyword: string, kind: CollectionKind, offset: number, limit: number, signal: AbortSignal) {
     const epoch = this.client.epoch;
-    const items = await this.search(keyword, kind, offset, limit, signal);
+    const { rows, ...cursor } = await this.search(keyword, kind, offset, limit, signal);
     this.client.assertOnline(signal, epoch);
-    return distinct(items.map(item => collection(item, kind)));
+    return { rows: distinct(rows.map(item => collection(item, kind))), ...cursor };
   }
 
   async songs(list: CollectionRef, signal: AbortSignal, details?: (value: CollectionRef) => void) {
@@ -152,7 +183,7 @@ export class KugouCatalog implements Catalog {
     const epoch = this.client.epoch;
     const rank = list.kind === "playlist" ? chartNumber(list.id) : undefined;
     const number = rank ?? id(list.id);
-    if (!number || (list.source && list.source !== "kugou")) throw new CatalogError("missing");
+    if (!number || (list.source !== undefined && list.source !== "kugou")) throw new CatalogError("missing");
     const kind = rank ? "rank" : lists[list.kind];
     const selector = { [kind + "id"]: number };
     const data = row(await this.data(kind + "/song", { ...selector, page: 1, pagesize: maxSongs }, signal));
@@ -172,7 +203,7 @@ export class KugouCatalog implements Catalog {
     }
     this.client.assertOnline(signal, epoch);
     const result = this.remember(entries, header);
-    details?.({ ...header, count: id(data.total) ?? (header.count || result.length) });
+    details?.({ ...header, source: "kugou", count: id(data.total) ?? (header.count || result.length) });
     this.client.assertOnline(signal, epoch);
     return result;
   }

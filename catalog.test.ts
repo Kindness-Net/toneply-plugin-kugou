@@ -1,4 +1,5 @@
 import { expect, test } from "nsh/test";
+import { matchingLabels, suggestionText } from "./suggestions";
 import { KugouCatalog } from "./catalog";
 import { CatalogClient, CatalogError, chartID } from "./transport";
 import type { CollectionRef } from "./source";
@@ -106,13 +107,13 @@ test("public playlist, album, artist and chart URLs round-trip without network I
 test("a nonaligned search offset spans two pages and keeps query data encoded", async () => {
   const { catalog, calls } = setup(url => {
     const page = Number(url.searchParams.get("page"));
-    return payload([1,2,3].map(n => ({ ...item, album_audio_id: (page - 1) * 3 + n })));
+    return succeeded({ info: [1,2,3].map(n => ({ ...item, album_audio_id: (page - 1) * 3 + n })), total: 6 });
   });
-  const found = await catalog.searchSongs(" 国风 & 日出 ", 2, 3, signal());
+  const { rows: found } = await catalog.searchSongs(" 国风 & 日出 ", 2, 3, signal());
   expect(found.map(song => song.id)).toEqual(["kugou:3","kugou:4","kugou:5"]);
   expect(calls.map(url => url.searchParams.get("page"))).toEqual(["1","2"]);
   expect(calls[0].searchParams.get("keyword")).toBe("国风 & 日出");
-  expect((await catalog.searchSongs("", 0, 3, signal())).length).toBe(0);
+  expect((await catalog.searchSongs("", 0, 3, signal())).rows.length).toBe(0);
   expect(calls.length).toBe(2);
 });
 
@@ -122,9 +123,9 @@ test("unpaged singer suggestions and album and playlist rows use distinct shapes
     if (url.pathname.endsWith("/album")) return payload([{ albumname: "春声", albumid: "88", singername: "丙" }]);
     return payload([special]);
   });
-  expect((await catalog.searchCollections("云","artist",1,1,signal()))[0].id).toBe(43);
-  expect((await catalog.searchCollections("云","album",0,30,signal()))[0].subtitle).toBe("丙");
-  expect((await catalog.searchCollections("云","playlist",0,30,signal()))[0].count).toBe(81);
+  expect((await catalog.searchCollections("云","artist",1,1,signal())).rows[0].id).toBe(43);
+  expect((await catalog.searchCollections("云","album",0,30,signal())).rows[0].subtitle).toBe("丙");
+  expect((await catalog.searchCollections("云","playlist",0,30,signal())).rows[0].count).toBe(81);
 });
 
 test("an optional header enriches shared playlists without replacing real rows on failure", async () => {
@@ -145,7 +146,7 @@ test("drop foreign or malformed artwork and avoid durable media credentials", as
   for (const image of ["https://evil.invalid/a.jpg", "http://imge.kugou.com/stdmusic/../a.jpg",
     "https://imge.kugou.com:8443/soft/collection/a.jpg", "https://imgessl.kugou.com/stdmusic/a.mp3"]) {
     const { catalog } = setup(() => payload([{ ...item, trans_param: { union_cover: image } }]));
-    const found = await catalog.searchSongs("曲",0,5,signal());
+    const { rows: found } = await catalog.searchSongs("曲",0,5,signal());
     expect(found[0].artwork).toBe(undefined);
   }
 });
@@ -160,7 +161,7 @@ test("recent share metadata is bounded and eviction never redirects to a newer s
 
 test("duplicate rows keep the first visible edition and cannot replace its official link", async () => {
   const { catalog } = setup(() => payload([item, { ...item, hash: "01".repeat(16), album_id: 218, songname: "别的版本" }]));
-  const found = await catalog.searchSongs("光", 0, 10, signal());
+  const { rows: found } = await catalog.searchSongs("光", 0, 10, signal());
   expect(found.length).toBe(1);
   expect(catalog.url("song",101)).toBe("https://www.kugou.com/song/#hash=" + hash + "&album_id=141");
   found[0].albumID = 999;
@@ -172,4 +173,82 @@ test("a switch in a details callback clears all metadata and rejects stale resul
   const catalog = new KugouCatalog(client);
   await fails(catalog.songs(album, signal(), () => { client.cancelAll(); catalog.clear(); }));
   expect(catalog.url("song",101)).toBe(undefined);
+});
+
+test("typing uses only matching labels on the first page and does not populate the song link cache", async () => {
+  const { catalog, calls } = setup(() => payload([
+    { ...item, filename: "甲 - 听见春天" },
+    { ...item, filename: "", singername: "春", songname: "无关标题", album_name: "春色" },
+    { ...item, songname: "<em>春</em>色", singername: "乙" },
+    { ...item, songname: "https://invalid.example/春" },
+  ]));
+  expect(await catalog.suggest(" 春 ", signal())).toEqual(["春", "春色", "听见春天"]);
+  expect(calls.length).toBe(1);
+  expect(calls[0].pathname).toBe("/api/v3/search/song");
+  expect(calls[0].searchParams.get("page")).toBe("1");
+  expect(calls[0].searchParams.get("pagesize")).toBe("8");
+  expect(calls[0].searchParams.get("keyword")).toBe("春");
+  expect(catalog.url("song", 101)).toBeUndefined();
+  expect(await catalog.suggest("甲 春", signal())).toEqual(["听见春天 甲"]);
+  for (const query of ["", "  ", "分享 https://www.kugou.com/song/", "长".repeat(129)]) {
+    expect(await catalog.suggest(query, signal())).toEqual([]);
+  }
+  const stop = new AbortController();
+  stop.abort();
+  await expect(catalog.suggest("春", stop.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(calls.length).toBe(2);
+});
+
+test("cursors advance past invalid or duplicate editions and stop at the server total", async () => {
+  const { catalog, calls } = setup(url => {
+    const page = Number(url.searchParams.get("page"));
+    return succeeded({ total: 4, info: page === 1 ? [item, {}, item] : [{ ...item, album_audio_id: 104 }] });
+  });
+  const first = await catalog.searchSongs("光", 0, 3, signal());
+  expect(first.rows.map(song => song.id)).toEqual(["kugou:101"]);
+  expect(first.nextOffset).toBe(3);
+  expect(first.more).toBe(true);
+  const second = await catalog.searchSongs("光", first.nextOffset!, 3, signal());
+  expect(second.rows.map(song => song.id)).toEqual(["kugou:104"]);
+  expect(second.nextOffset).toBe(4);
+  expect(second.more).toBe(false);
+  expect(calls.map(url => url.searchParams.get("page"))).toEqual(["1", "2"]);
+});
+
+test("a capped remote page, an unpaged artist array and a failed page boundary keep usable cursors", async () => {
+  const { catalog } = setup(url => {
+    if (url.pathname.endsWith("/singer")) return succeeded([
+      { singerid: 17, singername: "甲" }, {}, { singerid: 19, singername: "乙" },
+    ]);
+    const page = Number(url.searchParams.get("page"));
+    if (url.pathname.endsWith("/song")) {
+      if (page === 2) return { status: 0, error: "PRIVATE" };
+      return succeeded({ total: 6, info: [item, item, { ...item, album_audio_id: 103 }] });
+    }
+    return succeeded({ total: 4, info: [1, 2].map(n => ({ ...special, specialid: (page - 1) * 2 + n })) });
+  });
+  const first = await catalog.searchCollections("云", "artist", 0, 2, signal());
+  expect(first).toMatchObject({ nextOffset: 2, more: true });
+  expect(first.rows.map(item => item.id)).toEqual([17]);
+  const last = await catalog.searchCollections("云", "artist", 2, 2, signal());
+  expect(last).toMatchObject({ nextOffset: 3, more: false });
+  expect(last.rows.map(item => item.id)).toEqual([19]);
+  const short = await catalog.searchCollections("云", "playlist", 0, 30, signal());
+  expect(short).toMatchObject({ nextOffset: 2, more: true });
+  const final = await catalog.searchCollections("云", "playlist", 2, 30, signal());
+  expect(final.rows.map(item => item.id)).toEqual([3, 4]);
+  expect(final).toMatchObject({ nextOffset: 4, more: false });
+  const partial = await catalog.searchSongs("光", 2, 3, signal());
+  expect(partial.rows.map(row => row.id)).toEqual(["kugou:103"]);
+  expect(partial).toMatchObject({ nextOffset: 3, more: true });
+});
+
+test("completions deduplicate width and case variants, bound output and reject non-search text", () => {
+  const labels = ["x-ray", "Ｘ", "X", "x", "demo x", "unrelated", "x 2", "x 3", "x 4", "x 5", "x 6"];
+  expect(matchingLabels("x", labels.map(label => [label]))).toEqual(["Ｘ", "x-ray", "x 2", "x 3", "x 4", "x 5"]);
+  expect(matchingLabels("x", [["x"], ["X"]])).toEqual(["x"]);
+  for (const value of ["//test.invalid", "https：／／test.invalid/path", "data:text/plain,secret",
+    "file:/private", "mailto:example", "abc\u202eprivate", "<tag>"]) {
+    expect(suggestionText(value)).toBe("");
+  }
 });

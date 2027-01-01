@@ -9,15 +9,21 @@ test("activation is lazy, offline access is blocked, cleanup fully detaches the 
   globalThis.fetch = async () => { requests++; return new Response("{}"); };
   try {
     const uninstall = activate({
+      runtime: "sources", services() { throw new Error("Unexpected service access"); },
+      settingsOpen: () => false, changed() {},
       register(item) { registered = item; return () => { removed++; }; },
       online(key) { return enabled && key === "kugou"; },
     });
     const provider = registered!;
     expect(provider.key).toBe("kugou");
-    expect(provider.playback).toBe("catalog");
-    expect(provider.externalLinks).toBe(true);
+    expect(provider.runtime).toBe("sources");
+    expect(provider.resolve).toBeUndefined();
+    expect(provider.lyrics).toBeUndefined();
+    expect(provider.account).toBeUndefined();
+    expect(provider.url?.("album", 42)).toBeDefined();
+    expect(typeof provider.catalog?.suggest).toBe("function");
     expect(requests).toBe(0);
-    const call = () => provider.catalog.charts(new AbortController().signal).catch(() => []);
+    const call = () => provider.catalog!.charts!(new AbortController().signal).catch(() => []);
     await call();
     expect(requests).toBe(0);
     enabled = true;
@@ -62,6 +68,8 @@ test("100 rapid switches leave no active requests or deadline timers", async () 
   });
   try {
     const cleanup = activate({
+      runtime: "sources", services() { throw new Error("Unexpected service access"); },
+      settingsOpen: () => false, changed() {},
       register(item) { registered = item; return () => { registered = undefined; }; },
       online: () => current,
     });
@@ -69,17 +77,17 @@ test("100 rapid switches leave no active requests or deadline timers", async () 
     const signal = new AbortController().signal;
     for (let i = 0; i < 100; i++) {
       current = true;
-      const ongoing = provider.catalog.charts(signal).then(() => true, () => false);
+      const ongoing = provider.catalog!.charts!(signal).then(() => true, () => false);
       expect(timers.size).toBe(1);
       current = false;
       provider.deactivate?.();
       expect(timers.size).toBe(0);
       expect(await ongoing).toBe(false);
-      await provider.catalog.charts(signal).catch(() => {});
+      await provider.catalog!.charts!(signal).catch(() => {});
       expect(calls).toBe(i + 1);
     }
     current = true;
-    const last = provider.catalog.charts(signal).then(() => true, () => false);
+    const last = provider.catalog!.charts!(signal).then(() => true, () => false);
     cleanup();
     expect(await last).toBe(false);
     expect(calls).toBe(101);
@@ -91,4 +99,67 @@ test("100 rapid switches leave no active requests or deadline timers", async () 
     globalThis.clearTimeout = cancel;
     for (const timer of timers) cancel(timer);
   }
+});
+
+test("the source runtime guards registration before creating a provider", () => {
+  let count = 0;
+  expect(() => activate({
+    runtime: "unknown" as "sources",
+    register() { count++; return () => {}; },
+    online: () => false, settingsOpen: () => false, changed() {},
+    services() { throw new Error("Unexpected service access"); },
+  })).toThrow();
+  expect(count).toBe(0);
+});
+
+test("each localized navigation entry reads a single public catalog feed and labels the source", async () => {
+  let provider!: MusicSource;
+  const saved = globalThis.fetch;
+  const calls: URL[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    calls.push(url);
+    const pick = { specialid: 91, specialname: "来自目录", internal: "private" };
+    if (url.pathname === "/plist/index") return Response.json({ plist: { list: { info: [pick] } } });
+    const item = url.pathname.endsWith("/album") ? { albumid: 92, albumname: "原声专辑" }
+      : url.pathname.endsWith("/rank/list") ? { rankid: 93, rankname: "人气榜" } : pick;
+    return Response.json({ status: 1, errcode: 0, data: { info: [item] } });
+  };
+  const cleanup = activate({
+    runtime: "sources", services() { throw new Error("Unexpected service access"); },
+    register(value) { provider = value; return () => {}; },
+    online: key => key === "kugou", settingsOpen: () => false, changed() {},
+  });
+  try {
+    expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
+    expect(Object.keys(provider.actions!)).toEqual(["home"]);
+    expect(provider.locales?.en.home).toBeDefined();
+    const home = provider.actions!.home!;
+    const signal = new AbortController().signal;
+    for (const page of [undefined, ...provider.pages!]) {
+      const before = calls.length;
+      const content = await home({ page: page?.id }, signal);
+      expect(calls.length).toBe(before + 1);
+      if (page) {
+        expect(content.title).toBe(page.title);
+        expect(provider.locales?.en["page." + page.id]).toBeDefined();
+      }
+      const lists = content.sections.flatMap(section => section.lists ?? []);
+      expect(lists.length).toBe(1);
+      expect(lists[0].source).toBe(provider.key);
+      expect(JSON.stringify(content)).not.toContain("private");
+    }
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(home({}, stopped.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(await home({ page: "unknown" }, signal).then(() => true, () => false)).toBe(false);
+    expect(calls.map(url => url.pathname)).toEqual([
+      "/plist/index", "/api/v3/rank/list", "/api/v3/search/special", "/api/v3/search/album",
+    ]);
+    expect(calls.map(url => url.searchParams.get("keyword"))).toEqual([null, null, "国风", "影视原声"]);
+    cleanup();
+    const count = calls.length;
+    expect(await home({}, signal).then(() => true, () => false)).toBe(false);
+    expect(calls.length).toBe(count);
+  } finally { cleanup(); globalThis.fetch = saved; }
 });
