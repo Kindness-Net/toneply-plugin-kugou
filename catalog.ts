@@ -277,7 +277,8 @@ export class KugouCatalog implements SourceCatalog {
       current();
       const received = raw[kind + "id"];
       if (received != null && id(received) !== number) throw new CatalogError("missing");
-      return { entries: rows(raw.info, 200).slice(0, pageSize), total: id(raw.total) };
+      const items = rows(raw.info, 200);
+      return { entries: items.slice(0, pageSize), raw: items.length, total: id(raw.total) };
     };
     const first = await get(1);
     let header = list;
@@ -295,10 +296,10 @@ export class KugouCatalog implements SourceCatalog {
     this.client.assertOnline(signal, epoch);
     details?.({ ...header, source: "kugou", count: first.total ?? (header.count || first.entries.length) });
     const result = await collectSongs(async (offset, seen) => {
-      const { entries, total } = offset ? await get(1 + offset / pageSize) : first;
+      const { entries, raw, total } = offset ? await get(1 + offset / pageSize) : first;
       current();
       const tracks = this.remember(entries.filter(item => !seen.has("kugou:" + id(item.album_audio_id))), header);
-      return { total: total ?? header.count, raw: entries.length, tracks };
+      return { total, raw, tracks };
     }, current);
     current();
     return result;
@@ -342,7 +343,7 @@ export class KugouCatalog implements SourceCatalog {
         const data = row(await this.data("album/song", { albumid: album, page: 1 + start / pageSize, pagesize: pageSize }, signal));
         this.client.assertOnline(signal, epoch);
         if (data.albumid != null && id(data.albumid) !== album) throw new CatalogError("missing");
-        if (!start) total = id(data.total) ?? 0;
+        if (!total) total = id(data.total) ?? 0;
         if (total > maximum) throw new CatalogError("size");
         const entries = rows(data.info, 200);
         const signature = entries.map(item => id(item.album_audio_id) ?? 0).join(",");
@@ -353,8 +354,10 @@ export class KugouCatalog implements SourceCatalog {
           if (match && id(match.album_audio_id) !== id(item.album_audio_id)) throw new CatalogError("missing");
           match = item;
         }
-        if (start + entries.length >= total) break;
+        if (entries.length > pageSize) throw new CatalogError("invalid");
+        if (total ? start + entries.length >= total : entries.length < pageSize) break;
         if (entries.length !== pageSize) throw new CatalogError("missing");
+        if (start + entries.length >= maximum) throw new CatalogError("size");
       }
       if (!match || !this.remember([match]).length) throw new CatalogError("missing");
       return { kind: "song", id: id(match.album_audio_id)! };

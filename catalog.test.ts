@@ -352,3 +352,14 @@ test("podcasts select spoken albums only, paginate episodes and keep exact offic
   await fails(catalog.show("album-141", 0, signal()));
   expect(calls.length).toBe(3);
 });
+
+test("missing totals never hide a later album page or select a duplicate share", async () => {
+  const { catalog, calls } = setup(url => succeeded({
+    info: url.searchParams.get("page") === "2" ? [item] :
+      Array.from({ length: 100 }, (_, i) => ({ ...item, album_audio_id: i + 1, hash: i ? "09".repeat(16) : hash })),
+  }));
+  const result = await catalog.songs(album, signal());
+  expect(result[100]?.id).toBe("kugou:101");
+  await fails(catalog.resolveShare("https://www.kugou.com/song/#hash=" + hash + "&album_id=141", signal()));
+  expect(calls.length).toBe(4);
+});
