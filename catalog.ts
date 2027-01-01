@@ -1,4 +1,4 @@
-import type { CollectionKind, CollectionRef, Link, SourceCatalog, SourcePageRows, Track } from "./source";
+import type { CollectionKind, CollectionRef, Link, Show, SourceCatalog, SourcePageRows, Track } from "./source";
 import { matchingLabels, suggestionText } from "./suggestions";
 import { collectSongs, maximum, pageSize } from "./collection";
 import {
@@ -71,9 +71,11 @@ export class KugouCatalog implements SourceCatalog {
   // link to the official song page. Never put link fragments in the queue.
   private readonly recent = new Map<number, Item>();
 
-  constructor(client: CatalogClient) { this.client = client; }
   private readonly links = new Map<number, { album: number; code: string }>();
-  clear() { this.recent.clear(); this.links.clear(); }
+  private readonly spoken = new Map<string, CollectionRef>();
+
+  constructor(client: CatalogClient) { this.client = client; }
+  clear() { this.recent.clear(); this.links.clear(); this.spoken.clear(); }
 
   private async data(path: string, query: Query, signal: AbortSignal) {
     const body = await this.client.get(v3 + path, { format: "json", ...query }, signal);
@@ -92,8 +94,14 @@ export class KugouCatalog implements SourceCatalog {
       seen.add(number);
       results.push(value);
       this.recent.delete(number);
-      this.recent.set(number, { track: { ...value }, code: songCode(item.hash) });
+      const code = songCode(item.hash);
+      this.recent.set(number, { track: { ...value }, code });
+      if (parent && code && value.albumID) {
+        this.links.delete(number);
+        this.links.set(number, { album: value.albumID, code });
+      }
     }
+    while (this.links.size > maximum) this.links.delete(this.links.keys().next().value!);
     while (this.recent.size > 512) this.recent.delete(this.recent.keys().next().value!);
     return results;
   }
@@ -217,6 +225,44 @@ export class KugouCatalog implements SourceCatalog {
     return { rows: distinct(rows.map(item => collection(item, kind))), ...cursor };
   }
 
+  // Kugou's album search distinguishes spoken shows (category 2) from
+  // music. Keep the provider album ID so episodes open in the official app.
+  async spokenAlbums(query: string, offset: number, limit: number, signal: AbortSignal) {
+    const epoch = this.client.epoch;
+    const { rows, ...cursor } = await this.search(query, "album", offset, limit, signal);
+    this.client.assertOnline(signal, epoch);
+    const lists = distinct(rows.filter(item => id(item.category) === 2).map(item => collection(item, "album")));
+    return { ...cursor, rows: lists };
+  }
+
+  async shows(query: string | undefined, offset: number, signal: AbortSignal): Promise<SourcePageRows<Show>> {
+    const epoch = this.client.epoch;
+    const name = query?.trim() || "播客";
+    const { rows, ...cursor } = await this.spokenAlbums(name, offset, 30, signal);
+    this.client.assertOnline(signal, epoch);
+    return { ...cursor, rows: rows.map(list => {
+      const key = "album-" + list.id;
+      this.spoken.delete(key);
+      this.spoken.set(key, list);
+      if (this.spoken.size > 256) this.spoken.delete(this.spoken.keys().next().value!);
+      return { id: key, title: list.title, subtitle: list.subtitle };
+    }) };
+  }
+
+  async show(key: string, offset: number, signal: AbortSignal): Promise<SourcePageRows<Track>> {
+    this.client.assertOnline(signal);
+    const epoch = this.client.epoch, album = this.spoken.get(key);
+    const start = offsetOf(offset), size = 30;
+    if (!album || start % size) throw new CatalogError("missing");
+    const data = row(await this.data("album/song", { albumid: album.id, page: 1 + start / size, pagesize: size }, signal));
+    this.client.assertOnline(signal, epoch);
+    if (data.albumid != null && id(data.albumid) !== album.id) throw new CatalogError("missing");
+    const page = rows(data.info, 100).slice(0, size);
+    const tracks = this.remember(page.filter(item => id(item.album_id) === album.id), album);
+    const nextOffset = start + page.length, total = id(data.total);
+    return { rows: tracks, nextOffset, more: page.length === size && (!total || nextOffset < total) && nextOffset <= 100_000 };
+  }
+
   async songs(list: CollectionRef, signal: AbortSignal, details?: (value: CollectionRef) => void) {
     this.client.assertOnline(signal);
     const epoch = this.client.epoch;
@@ -252,15 +298,6 @@ export class KugouCatalog implements SourceCatalog {
       const { entries, total } = offset ? await get(1 + offset / pageSize) : first;
       current();
       const tracks = this.remember(entries.filter(item => !seen.has("kugou:" + id(item.album_audio_id))), header);
-      for (const song of tracks) {
-        const number = Number(song.id.slice(6));
-        const code = this.recent.get(number)?.code;
-        if (code && song.albumID) {
-          this.links.delete(number);
-          this.links.set(number, { album: song.albumID, code });
-        }
-      }
-      while (this.links.size > maximum) this.links.delete(this.links.keys().next().value!);
       return { total: total ?? header.count, raw: entries.length, tracks };
     }, current);
     current();

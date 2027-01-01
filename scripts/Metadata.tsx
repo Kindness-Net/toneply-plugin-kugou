@@ -75,6 +75,11 @@ async function run(discoveryOnly: boolean) {
           "stalled artist cursor");
         metrics.push("moreArtists=" + rest.rows.length);
       }
+      check(provider.actions.shows && provider.actions.show, "missing spoken-word catalog");
+      const shows = await sample("shows", provider.actions.shows({ offset: 0 }, signal));
+      const episodes = await sample("episodes", provider.actions.show({ id: shows[0].id, offset: 0 }, signal));
+      check(episodes.every(track => track.id.startsWith("kugou:") && track.albumID &&
+        "album-" + track.albumID === shows[0].id), "episode belongs to a different show");
       status.set("PASS " + metrics.join(" "));
       return;
     }

@@ -9,6 +9,7 @@ const pages = [
   { id: "singers", title: "歌手精选" },
   { id: "guofeng", title: "国风歌单" },
   { id: "soundtracks", title: "影视原声" },
+  { id: "audiobooks", title: "有声书" },
 ] as const;
 
 export default function activate(api: SourceHost) {
@@ -18,9 +19,10 @@ export default function activate(api: SourceHost) {
   const catalog = new KugouCatalog(client);
   const unregister = api.register({
     runtime: "sources", key, name: "酷狗音乐", shareHosts, catalog, pages, categories,
-    description: "浏览新碟、歌手和分类歌单，按地区与风格查看榜单，查找歌曲封面。听歌请在酷狗音乐中打开。",
+    description: "浏览新碟、歌手、分类歌单和有声书，搜索播客与分集，按地区与风格查看榜单，查找歌曲封面。听歌请在酷狗音乐中打开。",
     locales: { en: {
       name: "Kugou Music", home: "Kugou picks", "推荐歌单": "Featured playlists",
+      "page.audiobooks": "Audiobooks", "有声书": "Audiobooks",
       "page.albums": "New releases", "page.singers": "Featured artists",
       "新歌与热门": "New and trending", "地区榜": "Regional charts", "风格榜": "Genres",
       "新碟上架": "New releases", "歌手精选": "Featured artists",
@@ -38,12 +40,15 @@ export default function activate(api: SourceHost) {
       if (track) return catalog.coverFor(track, signal);
     },
     actions: {
+      shows: ({ query, offset }, signal) => catalog.shows(query, offset, signal),
+      show: ({ id, offset }, signal) => catalog.show(id, offset, signal),
       async home({ page }, signal) {
         const section = pages.find(item => item.id === page);
         if (page !== undefined && !section) throw new CatalogError("missing");
         if (page === "charts") return { title: "酷狗榜单", sections: await catalog.chartHome(signal) };
         const lists = page === "albums" ? await catalog.featured("album", signal)
           : page === "singers" ? await catalog.featured("artist", signal)
+          : page === "audiobooks" ? (await catalog.spokenAlbums("有声书", 0, 12, signal)).rows
           : page === "guofeng" ? (await catalog.searchCollections("国风", "playlist", 0, 12, signal)).rows
           : page === "soundtracks" ? (await catalog.searchCollections("影视原声", "album", 0, 12, signal)).rows
           : await catalog.recommendations(12, undefined, signal);

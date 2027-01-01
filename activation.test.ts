@@ -122,7 +122,7 @@ test("each localized navigation entry reads a single public catalog feed and lab
     const pick = { specialid: 91, specialname: "来自目录", internal: "private" };
     if (url.pathname === "/plist/index") return Response.json({ plist: { list: { info: [pick] } } });
     const item = url.pathname.endsWith("/singer/list") ? { singerid: 94, singername: "歌手甲" }
-      : url.pathname.endsWith("/album") || url.pathname.endsWith("/album/list") ? { albumid: 92, albumname: "原声专辑" }
+      : url.pathname.endsWith("/album") || url.pathname.endsWith("/album/list") ? { albumid: 92, albumname: "原声专辑", category: 2 }
       : url.pathname.endsWith("/rank/list") ? { rankid: 93, rankname: "人气榜" } : pick;
     return Response.json({ status: 1, errcode: 0, data: { info: [item] } });
   };
@@ -136,7 +136,7 @@ test("each localized navigation entry reads a single public catalog feed and lab
       .toEqual([["imgessl.kugou.com","/stdmusic/","GET"],["imgessl.kugou.com","/soft/collection/","GET"],["imgessl.kugou.com","/mcommon/","GET"]]);
     expect(typeof provider.findCover).toBe("function");
     expect(provider.shareHosts).toEqual(["www.kugou.com","m.kugou.com","kugou.com"]);
-    expect(Object.keys(provider.actions!)).toEqual(["home"]);
+    expect(Object.keys(provider.actions!).sort()).toEqual(["home", "show", "shows"]);
     expect(provider.locales?.en.home).toBeDefined();
     const home = provider.actions!.home!;
     const signal = new AbortController().signal;
@@ -159,9 +159,9 @@ test("each localized navigation entry reads a single public catalog feed and lab
     expect(await home({ page: "unknown" }, signal).then(() => true, () => false)).toBe(false);
     expect(calls.map(url => url.pathname)).toEqual([
       "/plist/index", "/api/v3/rank/list", "/api/v3/album/list", "/api/v3/singer/list",
-      "/api/v3/search/special", "/api/v3/search/album",
+      "/api/v3/search/special", "/api/v3/search/album", "/api/v3/search/album",
     ]);
-    expect(calls.map(url => url.searchParams.get("keyword"))).toEqual([null, null, null, null, "国风", "影视原声"]);
+    expect(calls.map(url => url.searchParams.get("keyword"))).toEqual([null, null, null, null, "国风", "影视原声", "有声书"]);
     cleanup();
     const count = calls.length;
     expect(await home({}, signal).then(() => true, () => false)).toBe(false);

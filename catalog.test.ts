@@ -321,3 +321,34 @@ test("cover lookup requests only the exact album and rejects mismatched or unsaf
   expect(calls[1].searchParams.get("albumid")).toBe("141");
   expect(await catalog.coverFor({ ...track, artwork: "https://invalid.example/private" }, signal())).toBeUndefined();
 });
+
+test("podcasts select spoken albums only, paginate episodes and keep exact official links", async () => {
+  const { catalog, calls } = setup(url => {
+    if (url.pathname.endsWith("search/album")) return payload([
+      { albumid: "141", albumname: "节目", singername: "甲", category: 2 },
+      { albumid: 142, albumname: "普通音乐", category: 1 },
+      { albumid: 141, albumname: "重名", category: "2" },
+    ]);
+    expect(url.searchParams.get("albumid")).toBe("141");
+    const page = Number(url.searchParams.get("page"));
+    const items = Array.from({ length: page === 1 ? 30 : 1 }, (_, i) =>
+      ({ ...item, album_audio_id: (page - 1) * 30 + i + 1, album_id: i === 9 ? "142" : "141" }));
+    return succeeded({ info: items, total: 31 });
+  });
+  await fails(catalog.show("album-141", 0, signal()));
+  const shows = await catalog.shows(undefined, 0, signal());
+  expect(shows.rows).toEqual([{ id: "album-141", title: "节目", subtitle: "甲" }]);
+  expect(calls[0].searchParams.get("keyword")).toBe("播客");
+  await fails(catalog.show("album-142", 0, signal()));
+  const first = await catalog.show(shows.rows[0].id, 0, signal());
+  expect(first.rows.length).toBe(29);
+  expect(first).toMatchObject({ more: true, nextOffset: 30 });
+  expect(first.rows[0]).toMatchObject({ album: "节目", albumID: 141 });
+  const next = await catalog.show(shows.rows[0].id, first.nextOffset!, signal());
+  expect(next.more).toBe(false);
+  expect(next.rows[0].id).toBe("kugou:31");
+  expect(catalog.url("song", 31)).toBe("https://www.kugou.com/song/#hash=" + hash + "&album_id=141");
+  catalog.clear();
+  await fails(catalog.show("album-141", 0, signal()));
+  expect(calls.length).toBe(3);
+});
